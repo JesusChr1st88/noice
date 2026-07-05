@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Шум для фокуса</title>
+<style>
+  :root{
+    --bg:#12100e;
+    --panel:#1c1916;
+    --accent:#c98b4a;
+    --green:#7da87b;
+    --text:#e8e1d8;
+    --muted:#8a8178;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    min-height:100vh;
+    background:var(--bg);
+    color:var(--text);
+    font-family:'Georgia','Times New Roman',serif;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:24px;
+  }
+  .panel{
+    background:var(--panel);
+    border-radius:16px;
+    padding:32px 28px;
+    width:100%;
+    max-width:400px;
+    box-shadow:0 20px 60px rgba(0,0,0,0.5);
+  }
+  h1{
+    font-size:20px;
+    font-weight:400;
+    margin:0 0 20px;
+    text-align:center;
+  }
+  .section-label{
+    font-size:12px;
+    color:var(--muted);
+    text-transform:uppercase;
+    letter-spacing:1px;
+    margin:18px 0 8px;
+  }
+  .tabs{
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:8px;
+  }
+  .tab{
+    padding:10px 4px;
+    text-align:center;
+    background:transparent;
+    border:1px solid #3a352e;
+    border-radius:8px;
+    color:var(--muted);
+    font-family:inherit;
+    font-size:13px;
+    cursor:pointer;
+    transition:all 0.2s;
+  }
+  .tab.active{
+    background:var(--accent);
+    border-color:var(--accent);
+    color:#1c1916;
+  }
+  .control{margin-top:16px;}
+  label{
+    display:flex;
+    justify-content:space-between;
+    font-size:13px;
+    color:var(--muted);
+    margin-bottom:6px;
+  }
+  input[type=range]{width:100%;accent-color:var(--accent);}
+  .play-btn{
+    width:100%;
+    padding:14px;
+    margin-top:18px;
+    background:var(--accent);
+    border:none;
+    border-radius:10px;
+    color:#1c1916;
+    font-size:16px;
+    font-family:inherit;
+    cursor:pointer;
+  }
+  .play-btn.break{background:var(--green);}
+  .cycle-row{
+    display:grid;
+    grid-template-columns:1fr 1fr 1fr;
+    gap:8px;
+  }
+  .cycle-btn{
+    padding:9px 0;
+    background:transparent;
+    border:1px solid #3a352e;
+    border-radius:8px;
+    color:var(--muted);
+    font-family:inherit;
+    font-size:12px;
+    cursor:pointer;
+  }
+  .cycle-btn.active{border-color:var(--accent);color:var(--accent);}
+  .status{
+    text-align:center;
+    margin-top:16px;
+    font-size:15px;
+    color:var(--text);
+    min-height:22px;
+  }
+  .phase{
+    text-align:center;
+    font-size:12px;
+    color:var(--muted);
+    min-height:16px;
+  }
+</style>
+</head>
+<body>
+<div class="panel">
+  <h1>Шум для фокуса</h1>
+
+  <div class="section-label">Звук</div>
+  <div class="tabs">
+    <button class="tab active" data-type="brown">Коричневый</button>
+    <button class="tab" data-type="deepbrown">Глубокий коричневый</button>
+    <button class="tab" data-type="rain">Дождь</button>
+    <button class="tab" data-type="binaural40">Бинауральный 40 Гц</button>
+    <button class="tab" data-type="binaural10">Бинауральный 10 Гц</button>
+    <button class="tab" data-type="pink">Розовый</button>
+  </div>
+
+  <div class="control">
+    <label><span>Громкость</span><span id="volVal">40%</span></label>
+    <input type="range" id="volume" min="0" max="100" value="40">
+  </div>
+
+
+
+  <div class="section-label">Цикл</div>
+  <div class="cycle-row">
+    <button class="cycle-btn" data-work="25" data-break="5">25 / 5</button>
+    <button class="cycle-btn" data-work="50" data-break="10">50 / 10</button>
+    <button class="cycle-btn active" data-work="0" data-break="0">Без цикла</button>
+  </div>
+
+  <button class="play-btn" id="playBtn">▶ Включить</button>
+  <div class="status" id="status"></div>
+  <div class="phase" id="phase"></div>
+</div>
+
+<script>
+let audioCtx = null;
+let sources = [];      // активные узлы источников
+let gainNode = null;
+let isPlaying = false;
+let currentType = 'brown';
+
+let workMin = 0, breakMin = 0;
+let phase = 'work';          // 'work' | 'break'
+let phaseEnd = null;
+let tickInterval = null;
+let cycleCount = 0;
+
+function ensureCtx(){
+  if(!audioCtx) audioCtx = new (window.AudioContext||window.webkitAudioContext)();
+  if(audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+function createNoiseBuffer(ctx, kind){
+  const size = 4 * ctx.sampleRate;
+  const buffer = ctx.createBuffer(2, size, ctx.sampleRate);
+  for(let ch=0; ch<2; ch++){
+    const data = buffer.getChannelData(ch);
+    if(kind==='pink'){
+      let b0=0,b1=0,b2=0,b3=0,b4=0,b5=0,b6=0;
+      for(let i=0;i<size;i++){
+        const w = Math.random()*2-1;
+        b0=0.99886*b0+w*0.0555179; b1=0.99332*b1+w*0.0750759;
+        b2=0.96900*b2+w*0.1538520; b3=0.86650*b3+w*0.3104856;
+        b4=0.55000*b4+w*0.5329522; b5=-0.7616*b5-w*0.0168980;
+        data[i]=(b0+b1+b2+b3+b4+b5+b6+w*0.5362)*0.11;
+        b6=w*0.115926;
+      }
+    } else { // brown-подобные
+      let last=0;
+      for(let i=0;i<size;i++){
+        const w = Math.random()*2-1;
+        last=(last+0.02*w)/1.02;
+        data[i]=last*3.5;
+      }
+    }
+  }
+  return buffer;
+}
+
+function buildSound(type){
+  const out = gainNode;
+
+  if(type==='binaural40' || type==='binaural10'){
+    const beat = type==='binaural40' ? 40 : 10;
+    const base = 200;
+    const merger = audioCtx.createChannelMerger(2);
+    const oscL = audioCtx.createOscillator();
+    const oscR = audioCtx.createOscillator();
+    oscL.frequency.value = base;
+    oscR.frequency.value = base + beat;
+    const gL = audioCtx.createGain(), gR = audioCtx.createGain();
+    gL.gain.value = 0.35; gR.gain.value = 0.35;
+    oscL.connect(gL); gL.connect(merger,0,0);
+    oscR.connect(gR); gR.connect(merger,0,1);
+    merger.connect(out);
+    oscL.start(); oscR.start();
+    sources.push(oscL, oscR);
+
+    // мягкая коричневая подложка, чтобы тон не был голым
+    const bed = audioCtx.createBufferSource();
+    bed.buffer = createNoiseBuffer(audioCtx,'brown');
+    bed.loop = true;
+    const bedGain = audioCtx.createGain();
+    bedGain.gain.value = 0.15;
+    const lp = audioCtx.createBiquadFilter();
+    lp.type='lowpass'; lp.frequency.value=400;
+    bed.connect(lp); lp.connect(bedGain); bedGain.connect(out);
+    bed.start();
+    sources.push(bed);
+    return;
+  }
+
+  const src = audioCtx.createBufferSource();
+  src.loop = true;
+
+  if(type==='pink'){
+    src.buffer = createNoiseBuffer(audioCtx,'pink');
+    src.connect(out);
+  } else if(type==='brown'){
+    src.buffer = createNoiseBuffer(audioCtx,'brown');
+    src.connect(out);
+  } else if(type==='deepbrown'){
+    src.buffer = createNoiseBuffer(audioCtx,'brown');
+    const lp = audioCtx.createBiquadFilter();
+    lp.type='lowpass'; lp.frequency.value=250; lp.Q.value=0.7;
+    src.connect(lp); lp.connect(out);
+  } else if(type==='rain'){
+    src.buffer = createNoiseBuffer(audioCtx,'pink');
+    const bp = audioCtx.createBiquadFilter();
+    bp.type='bandpass'; bp.frequency.value=1600; bp.Q.value=0.4;
+    const hp = audioCtx.createBiquadFilter();
+    hp.type='highpass'; hp.frequency.value=300;
+    src.connect(hp); hp.connect(bp); bp.connect(out);
+    // лёгкая модуляция громкости — эффект «порывов»
+    const lfo = audioCtx.createOscillator();
+    lfo.frequency.value = 0.13;
+    const lfoGain = audioCtx.createGain();
+    lfoGain.gain.value = 0.12;
+    lfo.connect(lfoGain); lfoGain.connect(gainNode.gain);
+    lfo.start();
+    sources.push(lfo);
+  }
+  src.start();
+  sources.push(src);
+}
+
+function startSound(){
+  ensureCtx();
+  stopSources();
+  gainNode = audioCtx.createGain();
+  gainNode.gain.value = volumeValue();
+  gainNode.connect(audioCtx.destination);
+  buildSound(currentType);
+}
+
+function stopSources(){
+  sources.forEach(s=>{ try{s.stop();}catch(e){} try{s.disconnect();}catch(e){} });
+  sources = [];
+  if(gainNode){ try{gainNode.disconnect();}catch(e){} gainNode=null; }
+}
+
+function volumeValue(){
+  return document.getElementById('volume').value/100*0.5;
+}
+
+
+
+// звуковой сигнал смены фазы: два коротких тона
+function chime(){
+  ensureCtx();
+  const t = audioCtx.currentTime;
+  [0,0.25].forEach((off,i)=>{
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.frequency.value = i===0 ? 660 : 880;
+    g.gain.setValueAtTime(0.0001,t+off);
+    g.gain.exponentialRampToValueAtTime(0.3,t+off+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+off+0.22);
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(t+off); o.stop(t+off+0.25);
+  });
+}
+
+function startPhase(name){
+  phase = name;
+  const minutes = name==='work' ? workMin : breakMin;
+  phaseEnd = Date.now() + minutes*60000;
+  if(name==='work'){
+    startSound();
+    document.getElementById('playBtn').classList.remove('break');
+  } else {
+    stopSources(); // в перерыве тишина
+    document.getElementById('playBtn').classList.add('break');
+  }
+  updateStatus();
+}
+
+function tick(){
+  if(!phaseEnd) { updateStatus(); return; }
+  const remaining = phaseEnd - Date.now();
+  if(remaining <= 0){
+    chime();
+    if(phase==='work'){
+      startPhase('break');
+    } else {
+      cycleCount++;
+      startPhase('work');
+    }
+  }
+  updateStatus();
+}
+
+function startAll(){
+  isPlaying = true;
+  cycleCount = 0;
+  if(workMin > 0){
+    startPhase('work');
+    tickInterval = setInterval(tick, 500);
+  } else {
+    phaseEnd = null;
+    startSound();
+    tickInterval = setInterval(updateStatus, 1000);
+  }
+  document.getElementById('playBtn').textContent = '⏸ Выключить';
+  updateStatus();
+}
+
+function stopAll(){
+  isPlaying = false;
+  stopSources();
+  clearInterval(tickInterval);
+  tickInterval = null;
+  phaseEnd = null;
+  document.getElementById('playBtn').textContent = '▶ Включить';
+  document.getElementById('playBtn').classList.remove('break');
+  updateStatus();
+}
+
+document.querySelectorAll('.tab').forEach(tab=>{
+  tab.addEventListener('click',()=>{
+    document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+    tab.classList.add('active');
+    currentType = tab.dataset.type;
+    if(isPlaying && (workMin===0 || phase==='work')) startSound();
+  });
+});
+
+document.getElementById('volume').addEventListener('input',(e)=>{
+  document.getElementById('volVal').textContent = e.target.value+'%';
+  if(gainNode) gainNode.gain.value = volumeValue();
+});
+
+document.querySelectorAll('.cycle-btn').forEach(btn=>{
+  btn.addEventListener('click',()=>{
+    document.querySelectorAll('.cycle-btn').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+    workMin = parseInt(btn.dataset.work);
+    breakMin = parseInt(btn.dataset.break);
+    if(isPlaying){ stopAll(); startAll(); }
+    else updateStatus();
+  });
+});
+
+document.getElementById('playBtn').addEventListener('click',()=>{
+  if(isPlaying) stopAll(); else startAll();
+});
+
+function fmt(ms){
+  const m = Math.floor(ms/60000);
+  const s = Math.floor((ms%60000)/1000);
+  return `${m}:${s.toString().padStart(2,'0')}`;
+}
+
+function updateStatus(){
+  const st = document.getElementById('status');
+  const ph = document.getElementById('phase');
+  if(isPlaying && phaseEnd){
+    const rem = Math.max(0, phaseEnd - Date.now());
+    st.textContent = fmt(rem);
+    ph.textContent = (phase==='work' ? 'Работа' : 'Перерыв — звук выключен') +
+      (cycleCount>0 ? ` · циклов: ${cycleCount}` : '');
+  } else if(isPlaying){
+    st.textContent = 'Играет';
+    ph.textContent = 'Без цикла';
+  } else {
+    st.textContent = workMin>0 ? `Цикл ${workMin}/${breakMin}` : 'Без цикла';
+    ph.textContent = '';
+  }
+}
+updateStatus();
+</script>
+</body>
+</html>
